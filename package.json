@@ -1,0 +1,53 @@
+{
+  "name": "yacc-watchapp",
+  "author": "Maxandre Ogeret",
+  "version": "1.0.0",
+  "keywords": ["pebble-app"],
+  "private": true,
+  "dependencies": {},
+  "pebble": {
+    "displayName": "YACC",
+    "uuid": "56f5c3cc-216f-47c6-9d70-6ce47d6cea5f",
+    "sdkVersion": "3",
+    "enableMultiJS": true,
+    "targetPlatforms": [
+      "emery"
+    ],
+    "watchapp": {
+      "watchface": false
+    },
+    "companionApp": {
+      "android": {
+        "url": "https://example.invalid/yacc",
+        "apps": [
+          {
+            "package": "com.mog.yacc"
+          }
+        ]
+      }
+    },
+    "messageKeys": [
+      "CMD",
+      "INDEX",
+      "COUNT",
+      "NAME",
+      "DETAIL",
+      "RESULT",
+      "FAV",
+      "KCAL",
+      "KIND",
+      "AMOUNT",
+      "PORTION"
+    ],
+    "resources": {
+      "media": [
+        {
+          "menuIcon": true,
+          "type": "bitmap",
+          "name": "IMAGE_MENU_ICON",
+          "file": "menu_icon.png"
+        }
+      ]
+    }
+  }
+}
