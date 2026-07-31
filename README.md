@@ -9,6 +9,12 @@ The list takes both buttons and touch: up/down or a vertical drag moves the sele
 a tap on the selected row opens the editor. On the keypad, digits are tapped (or the value stepped
 with up/down), and select or a tap on the value line confirms. Favorites carry a yellow edge bar.
 
+A meal bar sits between the value line and the keys, preselected with the meal the phone suggests
+for the time of day; tapping it (or holding select) cycles through the four meals. After a
+successful log, the result screen stays up for three seconds and pressing select (or tapping it)
+undoes that entry; the phone only ever undoes the row the watch just created, never an entry made
+on the phone.
+
 ## How it talks to the phone
 
 The watchapp exchanges AppMessage dictionaries with the YACC Android app, one message per line.
@@ -17,17 +23,22 @@ Amounts travel as int32 tenths of a unit, so one keypad decimal survives the tri
 | Direction      | Payload                                        | Meaning                       |
 | -------------- | ---------------------------------------------- | ----------------------------- |
 | watch -> phone | `{CMD:1}`                                      | Request the food list         |
-| watch -> phone | `{CMD:2, INDEX:i, AMOUNT:a, PORTION:p}`        | Log item `i`: `a` tenths of its own unit, or `a` tenths of a count of portion `p`; without AMOUNT, the last logged amount |
+| watch -> phone | `{CMD:2, INDEX:i, AMOUNT:a, PORTION:p, MEAL:m}` | Log item `i`: `a` tenths of its own unit, or `a` tenths of a count of portion `p`; without AMOUNT, the last logged amount. MEAL 0-3 picks the meal; without it the phone uses its time-of-day default |
 | watch -> phone | `{CMD:3, INDEX:i}`                             | Request item `i`'s portions   |
-| phone -> watch | `{COUNT:n, KIND:k, KCAL:t}`                    | A list of `n` follows; KIND 1 = foods (with today's total), KIND 2 = portions |
+| watch -> phone | `{CMD:4}`                                      | Undo the last watch-made log  |
+| phone -> watch | `{COUNT:n, KIND:k, KCAL:t, MEAL:m}`            | A list of `n` follows; KIND 1 = foods (with today's total and the suggested meal), KIND 2 = portions |
 | phone -> watch | `{INDEX, KIND:1, NAME, DETAIL, FAV, AMOUNT}`   | One food row                  |
 | phone -> watch | `{INDEX, KIND:2, NAME, DETAIL, AMOUNT, PORTION}` | One portion row; PORTION is the phone's portion id, echoed back on log |
-| phone -> watch | `{RESULT:0\|1, NAME, KCAL}`                    | Log outcome and the new total |
+| phone -> watch | `{RESULT:0\|1, NAME, KCAL}`                    | Log or undo outcome and the new total |
 
 `PORTION` carries the phone's own portion id rather than a list position, so a pick against a
 list that changed in the meantime fails with `RESULT:0` instead of logging the wrong weight.
 An empty portion list (recipes, foods without named portions) sends the watch straight to the
 keypad.
+
+Undo (`CMD:4`) targets the row id the phone remembered from the watch's last log, so it can never
+remove an entry made on the phone; with nothing to undo the phone replies `RESULT:0`. The phone
+forgets the id when its service stops, at which point undo is simply unavailable.
 
 The Android side is YACC's `PebbleService`, reached through PebbleKit Android 2 via the Pebble
 companion app; `package.json` names `com.mog.yacc` as the companion. Do not add a `src/pkjs`
