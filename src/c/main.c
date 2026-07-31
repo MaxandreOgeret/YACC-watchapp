@@ -7,12 +7,16 @@
 //                       log a tenths of the food's unit, or a counts of
 //                       portion p (a portion row's PORTION id)
 //   watch -> phone  {CMD:3, INDEX:i}             request item i's portions
-//   phone -> watch  {COUNT:n, KIND:k, KCAL:t}    a list of n follows; KIND 1 =
-//                       foods (KCAL = today's total), KIND 2 = portions
+//   watch -> phone  {CMD:4}                      undo the last watch log
+//   phone -> watch  {COUNT:n, KIND:k, KCAL:t, MEAL:m}  a list of n follows;
+//                       KIND 1 = foods (KCAL = today's total, MEAL = the meal
+//                       the time of day suggests), KIND 2 = portions
 //   phone -> watch  {INDEX, KIND, NAME, DETAIL, FAV, AMOUNT}    one food row
 //   phone -> watch  {INDEX, KIND, NAME, DETAIL, AMOUNT, PORTION} one portion
-//   phone -> watch  {RESULT:0|1, NAME, KCAL}     log outcome and new total
-enum { CMD_GET_RECENT = 1, CMD_LOG = 2, CMD_GET_PORTIONS = 3 };
+//   phone -> watch  {RESULT:0|1, NAME, KCAL}     log or undo outcome and total
+// CMD 2 also carries MEAL when the user picked one; without it the phone
+// falls back to its own time-of-day default.
+enum { CMD_GET_RECENT = 1, CMD_LOG = 2, CMD_GET_PORTIONS = 3, CMD_UNDO = 4 };
 enum { KIND_FOODS = 1, KIND_PORTIONS = 2 };
 
 #define MAX_ITEMS 20
@@ -39,7 +43,11 @@ static Layer *s_keypad_layer;
 
 static Window *s_result_window;
 static TextLayer *s_result_layer;
-static char s_result_text[NAME_LEN + 40];
+static char s_result_text[NAME_LEN + 64];
+static AppTimer *s_result_timer;
+// A fresh successful log can be undone while its result screen is up.
+static bool s_undo_ok;
+static bool s_undo_sent;
 
 static char s_names[MAX_ITEMS][NAME_LEN];
 static char s_details[MAX_ITEMS][DETAIL_LEN];
@@ -63,6 +71,12 @@ static int s_edit_index = -1;
 static int s_edit_portion = -1;
 static char s_value[VALUE_LEN];
 
+// Meal the log lands in. Preset from the list head; -1 until one arrives
+// (an old companion), in which case the bar hides and the phone decides.
+// Names must match Db.MEALS on the phone.
+static int s_meal = -1;
+static const char *MEALS[] = {"Breakfast", "Lunch", "Dinner", "Snacks"};
+
 static int16_t s_touch_start_x;
 static int16_t s_touch_start_y;
 static bool s_touch_dragging;
@@ -75,13 +89,13 @@ static void prv_open_keypad(int portion);
 
 // --- Outgoing messages ---
 
-static void prv_send(int cmd, int index, int amount_tenths, int portion_id) {
+static void prv_send(int cmd, int index, int amount_tenths, int portion_id, int meal) {
   DictionaryIterator *iter;
   if (app_message_outbox_begin(&iter) != APP_MSG_OK) {
     return;
   }
   dict_write_int32(iter, MESSAGE_KEY_CMD, cmd);
-  if (cmd != CMD_GET_RECENT) {
+  if (cmd == CMD_LOG || cmd == CMD_GET_PORTIONS) {
     dict_write_int32(iter, MESSAGE_KEY_INDEX, index);
   }
   if (amount_tenths > 0) {
@@ -89,6 +103,9 @@ static void prv_send(int cmd, int index, int amount_tenths, int portion_id) {
   }
   if (portion_id > 0) {
     dict_write_int32(iter, MESSAGE_KEY_PORTION, portion_id);
+  }
+  if (meal >= 0) {
+    dict_write_int32(iter, MESSAGE_KEY_MEAL, meal);
   }
   app_message_outbox_send();
 }
@@ -209,7 +226,7 @@ static void prv_select(MenuLayer *layer, MenuIndex *index, void *ctx) {
   if (s_loaded && s_count > 0) {
     prv_open_editor(index->row);
   } else if (!s_loaded) {
-    prv_send(CMD_GET_RECENT, 0, 0, 0);
+    prv_send(CMD_GET_RECENT, 0, 0, 0, -1);
   }
 }
 
@@ -219,7 +236,7 @@ static void prv_open_editor(int row) {
   s_edit_index = row;
   s_portion_count = 0;
   s_portions_loaded = false;
-  prv_send(CMD_GET_PORTIONS, row, 0, 0);
+  prv_send(CMD_GET_PORTIONS, row, 0, 0, -1);
   window_stack_push(s_unit_window, true);
 }
 
@@ -258,6 +275,17 @@ static const char KEYPAD[4][3] = {
 };
 
 #define KEYPAD_TOP 40
+// Meal bar between the value line and the keys; hidden while no default has
+// arrived from the phone.
+#define MEAL_H 26
+#define KEYS_TOP (KEYPAD_TOP + MEAL_H)
+
+static void prv_cycle_meal(void) {
+  if (s_meal >= 0) {
+    s_meal = (s_meal + 1) % 4;
+    layer_mark_dirty(s_keypad_layer);
+  }
+}
 
 static void prv_open_keypad(int portion) {
   s_edit_portion = portion;
@@ -281,7 +309,7 @@ static void prv_open_keypad(int portion) {
 static void prv_keypad_draw(Layer *layer, GContext *gctx) {
   GRect bounds = layer_get_bounds(layer);
   int cell_w = bounds.size.w / 3;
-  int cell_h = (bounds.size.h - KEYPAD_TOP) / 4;
+  int cell_h = (bounds.size.h - KEYS_TOP) / 4;
 
   graphics_context_set_fill_color(gctx, GColorJaegerGreen);
   graphics_fill_rect(gctx, GRect(0, 0, bounds.size.w, KEYPAD_TOP), 0, GCornerNone);
@@ -294,11 +322,22 @@ static void prv_keypad_draw(Layer *layer, GContext *gctx) {
                      GRect(0, 2, bounds.size.w, KEYPAD_TOP - 4),
                      GTextOverflowModeTrailingEllipsis, GTextAlignmentCenter, NULL);
 
+  if (s_meal >= 0) {
+    graphics_context_set_fill_color(gctx, GColorLightGray);
+    graphics_fill_rect(gctx, GRect(0, KEYPAD_TOP, bounds.size.w, MEAL_H), 0, GCornerNone);
+    graphics_context_set_text_color(gctx, GColorBlack);
+    char meal_line[24];
+    snprintf(meal_line, sizeof(meal_line), "> %s <", MEALS[s_meal]);
+    graphics_draw_text(gctx, meal_line, fonts_get_system_font(FONT_KEY_GOTHIC_18_BOLD),
+                       GRect(0, KEYPAD_TOP - 1, bounds.size.w, MEAL_H),
+                       GTextOverflowModeTrailingEllipsis, GTextAlignmentCenter, NULL);
+  }
+
   graphics_context_set_text_color(gctx, GColorBlack);
   graphics_context_set_stroke_color(gctx, GColorLightGray);
   for (int r = 0; r < 4; r++) {
     for (int c = 0; c < 3; c++) {
-      GRect key = GRect(c * cell_w, KEYPAD_TOP + r * cell_h, cell_w, cell_h);
+      GRect key = GRect(c * cell_w, KEYS_TOP + r * cell_h, cell_w, cell_h);
       graphics_draw_rect(gctx, key);
       char label[2] = {KEYPAD[r][c], '\0'};
       graphics_draw_text(gctx, KEYPAD[r][c] == '<' ? "DEL" : label,
@@ -316,7 +355,7 @@ static void prv_keypad_confirm(void) {
     return;
   }
   int portion_id = s_edit_portion >= 0 ? s_portion_ids[s_edit_portion] : 0;
-  prv_send(CMD_LOG, s_edit_index, tenths, portion_id);
+  prv_send(CMD_LOG, s_edit_index, tenths, portion_id, s_meal);
   window_stack_remove(s_keypad_window, true);
   s_edit_index = -1;
   s_edit_portion = -1;
@@ -340,18 +379,48 @@ static void prv_keypad_ok(ClickRecognizerRef recognizer, void *context) {
   prv_keypad_confirm();
 }
 
+static void prv_keypad_meal(ClickRecognizerRef recognizer, void *context) {
+  prv_cycle_meal();
+}
+
 static void prv_keypad_click_config(void *context) {
   window_single_click_subscribe(BUTTON_ID_UP, prv_keypad_up);
   window_single_repeating_click_subscribe(BUTTON_ID_UP, 150, prv_keypad_up);
   window_single_click_subscribe(BUTTON_ID_DOWN, prv_keypad_down);
   window_single_repeating_click_subscribe(BUTTON_ID_DOWN, 150, prv_keypad_down);
   window_single_click_subscribe(BUTTON_ID_SELECT, prv_keypad_ok);
+  // Short select confirms; holding it steps through the meals instead.
+  window_long_click_subscribe(BUTTON_ID_SELECT, 400, prv_keypad_meal, NULL);
 }
 
 // --- Incoming messages ---
 
 static void prv_pop_result(void *data) {
+  s_result_timer = NULL;
+  s_undo_ok = false;
   window_stack_remove(s_result_window, true);
+}
+
+static void prv_undo(void) {
+  if (!s_undo_ok) {
+    return;
+  }
+  s_undo_ok = false;
+  s_undo_sent = true;
+  if (s_result_timer) {
+    app_timer_cancel(s_result_timer);
+    s_result_timer = NULL;
+  }
+  text_layer_set_text(s_result_layer, "Undoing...");
+  prv_send(CMD_UNDO, 0, 0, 0, -1);
+}
+
+static void prv_result_select(ClickRecognizerRef recognizer, void *context) {
+  prv_undo();
+}
+
+static void prv_result_click_config(void *context) {
+  window_single_click_subscribe(BUTTON_ID_SELECT, prv_result_select);
 }
 
 static void prv_inbox(DictionaryIterator *iter, void *ctx) {
@@ -378,6 +447,10 @@ static void prv_inbox(DictionaryIterator *iter, void *ctx) {
     } else {
       s_count = 0;
       s_loaded = true;
+      Tuple *meal = dict_find(iter, MESSAGE_KEY_MEAL);
+      if (meal) {
+        s_meal = meal->value->int32 % 4;
+      }
       if (count->value->int32 == 0) {
         strncpy(s_status, "Nothing to log yet", sizeof(s_status));
       }
@@ -389,23 +462,36 @@ static void prv_inbox(DictionaryIterator *iter, void *ctx) {
   Tuple *result = dict_find(iter, MESSAGE_KEY_RESULT);
   if (result) {
     Tuple *name = dict_find(iter, MESSAGE_KEY_NAME);
+    const char *n = name ? name->value->cstring : "";
+    bool undone = s_undo_sent;
+    s_undo_sent = false;
     if (result->value->int32) {
-      if (s_kcal >= 0) {
-        snprintf(s_result_text, sizeof(s_result_text), "Logged\n%s\n\nToday: %d kcal",
-                 name ? name->value->cstring : "", s_kcal);
+      if (undone) {
+        snprintf(s_result_text, sizeof(s_result_text), "Removed\n%s\n\nToday: %d kcal",
+                 n, s_kcal);
+        s_undo_ok = false;
+      } else if (s_kcal >= 0) {
+        snprintf(s_result_text, sizeof(s_result_text),
+                 "Logged\n%s\n\nToday: %d kcal\nPress to undo", n, s_kcal);
+        s_undo_ok = true;
       } else {
-        snprintf(s_result_text, sizeof(s_result_text), "Logged\n%s",
-                 name ? name->value->cstring : "");
+        snprintf(s_result_text, sizeof(s_result_text), "Logged\n%s\nPress to undo", n);
+        s_undo_ok = true;
       }
       vibes_short_pulse();
     } else {
       snprintf(s_result_text, sizeof(s_result_text), "Failed");
+      s_undo_ok = false;
     }
     if (!window_stack_contains_window(s_result_window)) {
       window_stack_push(s_result_window, true);
     }
     text_layer_set_text(s_result_layer, s_result_text);
-    app_timer_register(1500, prv_pop_result, NULL);
+    if (s_result_timer) {
+      app_timer_cancel(s_result_timer);
+    }
+    // The undo offer stays up longer than a plain confirmation.
+    s_result_timer = app_timer_register(s_undo_ok ? 3000 : 1500, prv_pop_result, NULL);
     return;
   }
 
@@ -550,10 +636,14 @@ static void prv_touch_keypad(const TouchEvent *event) {
     prv_keypad_confirm();  // The value line doubles as the OK key.
     return;
   }
+  if (event->y < KEYS_TOP) {
+    prv_cycle_meal();
+    return;
+  }
   int cell_w = bounds.size.w / 3;
-  int cell_h = (bounds.size.h - KEYPAD_TOP) / 4;
+  int cell_h = (bounds.size.h - KEYS_TOP) / 4;
   int c = event->x / cell_w;
-  int r = (event->y - KEYPAD_TOP) / cell_h;
+  int r = (event->y - KEYS_TOP) / cell_h;
   if (r >= 0 && r < 4 && c >= 0 && c < 3) {
     prv_value_key(KEYPAD[r][c]);
     layer_mark_dirty(s_keypad_layer);
@@ -587,6 +677,8 @@ static void prv_touch(const TouchEvent *event, void *context) {
     prv_touch_menu(s_unit_menu, 0, event, prv_activate_unit, NULL);
   } else if (top == s_keypad_window) {
     prv_touch_keypad(event);
+  } else if (top == s_result_window && event->type == TouchEvent_Liftoff) {
+    prv_undo();
   }
 }
 
@@ -659,10 +751,13 @@ static void prv_keypad_window_unload(Window *window) {
 static void prv_result_window_load(Window *window) {
   Layer *root = window_get_root_layer(window);
   GRect bounds = layer_get_bounds(root);
-  s_result_layer = text_layer_create(GRect(0, bounds.size.h / 4, bounds.size.w, 120));
+  // Tall enough for the undo hint line under the kcal total.
+  s_result_layer = text_layer_create(
+      GRect(0, bounds.size.h / 8, bounds.size.w, bounds.size.h * 3 / 4));
   text_layer_set_font(s_result_layer, fonts_get_system_font(FONT_KEY_GOTHIC_24_BOLD));
   text_layer_set_text_alignment(s_result_layer, GTextAlignmentCenter);
   layer_add_child(root, text_layer_get_layer(s_result_layer));
+  window_set_click_config_provider(window, prv_result_click_config);
 }
 
 static void prv_result_window_unload(Window *window) {
@@ -700,7 +795,7 @@ static void prv_init(void) {
   }
 
   window_stack_push(s_menu_window, true);
-  prv_send(CMD_GET_RECENT, 0, 0, 0);
+  prv_send(CMD_GET_RECENT, 0, 0, 0, -1);
 }
 
 static void prv_deinit(void) {

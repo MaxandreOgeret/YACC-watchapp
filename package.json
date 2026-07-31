@@ -37,7 +37,8 @@
       "KCAL",
       "KIND",
       "AMOUNT",
-      "PORTION"
+      "PORTION",
+      "MEAL"
     ],
     "resources": {
       "media": [
