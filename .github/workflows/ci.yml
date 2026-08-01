@@ -1,0 +1,54 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+env:
+  PEBBLE_TOOL_VERSION: "5.0.39"
+  PEBBLE_SDK_VERSION: "4.17"
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: astral-sh/setup-uv@v6
+
+      # The SDK ships its own ARM toolchain, so the whole build environment lives here.
+      - name: Cache Pebble SDK
+        id: sdk-cache
+        uses: actions/cache@v4
+        with:
+          path: ~/.local/share/pebble-sdk
+          key: pebble-sdk-${{ runner.os }}-${{ env.PEBBLE_SDK_VERSION }}
+
+      - name: Install pebble-tool
+        run: |
+          uv tool install --python 3.10 "pebble-tool==${PEBBLE_TOOL_VERSION}"
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+
+      # Re-installing over a restored SDK is an error, so only run this on a cache miss.
+      - name: Install Pebble SDK
+        if: steps.sdk-cache.outputs.cache-hit != 'true'
+        run: pebble sdk install "${PEBBLE_SDK_VERSION}"
+
+      - name: Build watchapp
+        working-directory: watchapp
+        run: pebble build
+
+      - name: Build termdash
+        working-directory: termdash
+        run: pebble build
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: watchapp-pbw
+          path: watchapp/build/*.pbw
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: termdash-pbw
+          path: termdash/build/*.pbw
