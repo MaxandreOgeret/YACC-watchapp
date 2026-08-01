@@ -45,6 +45,11 @@ companion app; `package.json` names `com.mog.yacc` as the companion. Do not add 
 JS component: a bundled JS component takes over message routing in the companion app, cutting
 the Android app out.
 
+Key numbers are assigned from the `messageKeys` order in `package.json`, so new keys are
+appended, never inserted. `appinfo.json` is generated when the build is configured, not on
+every build: after any `package.json` change run `pebble clean` before `pebble build` or the
+`.pbw` ships stale metadata.
+
 ## Building
 
 Needs the [Pebble SDK](https://developer.repebble.com/sdk/) (`uv tool install pebble-tool`, then

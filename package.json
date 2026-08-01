@@ -38,7 +38,8 @@
       "KIND",
       "AMOUNT",
       "PORTION",
-      "MEAL"
+      "MEAL",
+      "TARGET"
     ],
     "resources": {
       "media": [

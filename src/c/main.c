@@ -56,6 +56,12 @@ static int s_amounts[MAX_ITEMS];
 static int s_count;
 static bool s_loaded;
 static int s_kcal = -1;
+/**
+ * Daily calorie target from the phone; 0 means none. It accompanies every
+ * KCAL value on the wire, with 0 spelling "cleared", so a plain
+ * present-then-store read is enough.
+ */
+static int s_target;
 static char s_status[32] = "Fetching...";
 
 static char s_portion_names[MAX_PORTIONS][NAME_LEN];
@@ -181,12 +187,22 @@ static void prv_value_key(char key) {
 
 // --- Main list window ---
 
-static void prv_update_header(void) {
-  if (s_kcal >= 0) {
-    snprintf(s_header_text, sizeof(s_header_text), "Today: %d kcal", s_kcal);
+// One line of standing: the total, or the distance to the target when one is
+// set. Short on purpose: the header is GOTHIC_24_BOLD in 200 px.
+static void prv_kcal_line(char *buf, size_t len) {
+  if (s_kcal < 0) {
+    snprintf(buf, len, "Today: --");
+  } else if (s_target <= 0) {
+    snprintf(buf, len, "Today: %d kcal", s_kcal);
+  } else if (s_kcal <= s_target) {
+    snprintf(buf, len, "%d left", s_target - s_kcal);
   } else {
-    snprintf(s_header_text, sizeof(s_header_text), "Today: --");
+    snprintf(buf, len, "%d over", s_kcal - s_target);
   }
+}
+
+static void prv_update_header(void) {
+  prv_kcal_line(s_header_text, sizeof(s_header_text));
   text_layer_set_text(s_header, s_header_text);
 }
 
@@ -427,6 +443,10 @@ static void prv_inbox(DictionaryIterator *iter, void *ctx) {
   Tuple *kind_t = dict_find(iter, MESSAGE_KEY_KIND);
   int kind = kind_t ? kind_t->value->int32 : KIND_FOODS;
 
+  Tuple *target = dict_find(iter, MESSAGE_KEY_TARGET);
+  if (target) {
+    s_target = target->value->int32;
+  }
   Tuple *kcal = dict_find(iter, MESSAGE_KEY_KCAL);
   if (kcal) {
     s_kcal = kcal->value->int32;
@@ -466,13 +486,16 @@ static void prv_inbox(DictionaryIterator *iter, void *ctx) {
     bool undone = s_undo_sent;
     s_undo_sent = false;
     if (result->value->int32) {
+      // Right after logging is the moment the standing matters most, so the
+      // result screen carries the same left/over line as the header.
+      char line[24];
+      prv_kcal_line(line, sizeof(line));
       if (undone) {
-        snprintf(s_result_text, sizeof(s_result_text), "Removed\n%s\n\nToday: %d kcal",
-                 n, s_kcal);
+        snprintf(s_result_text, sizeof(s_result_text), "Removed\n%s\n\n%s", n, line);
         s_undo_ok = false;
       } else if (s_kcal >= 0) {
         snprintf(s_result_text, sizeof(s_result_text),
-                 "Logged\n%s\n\nToday: %d kcal\nPress to undo", n, s_kcal);
+                 "Logged\n%s\n\n%s\nPress to undo", n, line);
         s_undo_ok = true;
       } else {
         snprintf(s_result_text, sizeof(s_result_text), "Logged\n%s\nPress to undo", n);
