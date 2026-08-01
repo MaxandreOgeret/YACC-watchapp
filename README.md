@@ -50,3 +50,9 @@ pebble screenshot --emulator emery shot.png
 `pebble install --phone <phone-ip>` with the developer connection enabled in the Pebble mobile
 app. On the emulator the calorie and weather boxes stay at `--` unless the emulator's phone side
 has YACC installed; health values are the emulator's fakes.
+
+## Credits
+
+The clock is rendered in Px437 IBM VGA 8x16 from VileR's
+[Oldschool PC Font Pack](https://int10h.org/oldschool-pc-fonts/), used under CC BY-SA 4.0.
+Any published build of this face must carry that attribution.
