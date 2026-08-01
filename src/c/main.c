@@ -8,14 +8,48 @@
 
 enum { CMD_STATUS = 1 };
 
+enum { PERSIST_TARGET = 1 };
+
 static Window *s_window;
 static Layer *s_layer;
+
+/**
+ * Daily calorie target from the phone; 0 means none. It always accompanies
+ * KCAL in the reply, with 0 spelling "cleared", so no absence logic is
+ * needed. Persisted because the face relaunches after every wrist log and
+ * the KCAL box label would otherwise flicker to LEFT once the reply lands.
+ */
+static int s_target;
+static int s_kcal_total = -1;
 
 static char s_time[6] = "--:--";
 static char s_date[20] = "---";
 static char s_weather[16] = "--";
 static char s_kcal[8] = "--";
+static char s_kcal_label[5] = "KCAL";
+static bool s_kcal_over;
 static char s_sleep[12] = "--";
+
+// With a target the box turns into a countdown: LEFT while under, OVER once
+// past it (the label carries the sign, so the number stays positive).
+static void prv_update_kcal_box(void) {
+  s_kcal_over = false;
+  if (s_target <= 0) {
+    strcpy(s_kcal_label, "KCAL");
+    if (s_kcal_total >= 0) {
+      snprintf(s_kcal, sizeof(s_kcal), "%d", s_kcal_total);
+    }
+    return;
+  }
+  if (s_kcal_total < 0) {
+    strcpy(s_kcal_label, "LEFT");
+    return;
+  }
+  int remaining = s_target - s_kcal_total;
+  strcpy(s_kcal_label, remaining >= 0 ? "LEFT" : "OVER");
+  s_kcal_over = remaining < 0;
+  snprintf(s_kcal, sizeof(s_kcal), "%d", remaining >= 0 ? remaining : -remaining);
+}
 static char s_steps[8] = "--";
 static char s_bpm[8] = "--";
 static char s_batt[8] = "--";
@@ -77,7 +111,7 @@ static void prv_draw(Layer *layer, GContext *ctx) {
   graphics_context_set_stroke_color(ctx, GColorWhite);
   graphics_draw_rect(ctx, time_box);
   prv_box(ctx, date, "DATE");
-  prv_box(ctx, kcal, "KCAL");
+  prv_box(ctx, kcal, s_kcal_label);
   prv_box(ctx, steps, "STEP");
   prv_box(ctx, bpm, "BPM");
   prv_box(ctx, batt, "BATT");
@@ -89,7 +123,8 @@ static void prv_draw(Layer *layer, GContext *ctx) {
   prv_content(ctx, time_box, s_time, s_clock_font, GColorWhite, -7);
   // The date is the widest line on the face; 18 is as big as its box allows.
   prv_content(ctx, date, s_date, f18, GColorWhite, 0);
-  prv_content(ctx, kcal, s_kcal, f24, GColorWhite, 0);
+  prv_content(ctx, kcal, s_kcal, f24,
+              s_kcal_over ? PBL_IF_COLOR_ELSE(GColorRed, GColorWhite) : GColorWhite, 0);
   prv_content(ctx, steps, s_steps, f24, GColorWhite, 0);
   prv_content(ctx, bpm, s_bpm, f24, GColorWhite, 0);
   prv_content(ctx, batt, s_batt, f24, GColorWhite, 0);
@@ -187,14 +222,22 @@ static void prv_inbox(DictionaryIterator *iter, void *context) {
   Tuple *kcal = dict_find(iter, MESSAGE_KEY_KCAL);
   Tuple *temp = dict_find(iter, MESSAGE_KEY_TEMP);
   Tuple *cond = dict_find(iter, MESSAGE_KEY_COND);
+  Tuple *target = dict_find(iter, MESSAGE_KEY_TARGET);
+  if (target && (int) target->value->int32 != s_target) {
+    s_target = target->value->int32;
+    persist_write_int(PERSIST_TARGET, s_target);
+  }
   if (kcal) {
-    snprintf(s_kcal, sizeof(s_kcal), "%d", (int) kcal->value->int32);
+    s_kcal_total = kcal->value->int32;
+  }
+  if (kcal || target) {
+    prv_update_kcal_box();
   }
   if (temp && cond) {
     snprintf(s_weather, sizeof(s_weather), "%s / %dC",
              cond->value->cstring, (int) temp->value->int32);
   }
-  if (kcal || (temp && cond)) {
+  if (kcal || target || (temp && cond)) {
     layer_mark_dirty(s_layer);
   }
 }
@@ -211,6 +254,8 @@ static void prv_window_unload(Window *window) {
 }
 
 static void prv_init(void) {
+  s_target = persist_read_int(PERSIST_TARGET);
+  prv_update_kcal_box();
   s_clock_font = fonts_load_custom_font(
       resource_get_handle(RESOURCE_ID_FONT_CLOCK_64));
   s_window = window_create();

@@ -29,7 +29,8 @@
       "CMD",
       "KCAL",
       "TEMP",
-      "COND"
+      "COND",
+      "TARGET"
     ],
     "resources": {
       "media": [
