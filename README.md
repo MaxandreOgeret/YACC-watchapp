@@ -25,3 +25,6 @@ pebble install --emulator emery        # or --phone <ip> with the Pebble app's d
 
 After editing `package.json`, run `pebble clean` before building — appinfo is cached at
 configure time and stale metadata ships otherwise.
+
+CI builds both projects on every push and pull request: grab the `.pbw` files from a tagged
+release, or from the workflow run's artifacts for an untagged commit.
