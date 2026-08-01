@@ -1,0 +1,46 @@
+{
+  "name": "termdash",
+  "author": "Maxandre Ogeret",
+  "version": "1.0.0",
+  "keywords": ["pebble-watchface"],
+  "private": true,
+  "dependencies": {},
+  "pebble": {
+    "displayName": "TermDash",
+    "uuid": "8a1f60b2-4c9e-4d3a-9b57-2f0e6d18c4a1",
+    "sdkVersion": "3",
+    "targetPlatforms": [
+      "emery"
+    ],
+    "watchapp": {
+      "watchface": true
+    },
+    "companionApp": {
+      "android": {
+        "url": "https://example.invalid/yacc",
+        "apps": [
+          {
+            "package": "com.mog.yacc"
+          }
+        ]
+      }
+    },
+    "messageKeys": [
+      "CMD",
+      "KCAL",
+      "TEMP",
+      "COND",
+      "TARGET"
+    ],
+    "resources": {
+      "media": [
+        {
+          "type": "font",
+          "name": "FONT_CLOCK_64",
+          "file": "clock.ttf",
+          "characterRegex": "[0-9:]"
+        }
+      ]
+    }
+  }
+}
