@@ -1,7 +1,7 @@
 # TermDash
 
 A terminal-style dashboard watchface for the Pebble Time 2, built as a companion to
-[YACC](../YACC). Boxed sections show the weather, last night's sleep, the time, the date, today's
+[YACC](https://github.com/MaxandreOgeret/YACC). Boxed sections show the weather, last night's sleep, the time, the date, today's
 calorie total from YACC, steps, heart rate and battery.
 
 Time, date, battery, steps, sleep and heart rate are read on the watch. Steps and sleep refresh

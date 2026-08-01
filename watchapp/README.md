@@ -1,6 +1,6 @@
 # YACC watchapp
 
-A Pebble Time 2 companion app for [YACC](../YACC). The main screen shows today's calorie total
+A Pebble Time 2 companion app for [YACC](https://github.com/MaxandreOgeret/YACC). The main screen shows today's calorie total
 and a list of your favorite and recently logged foods; picking one opens a serving picker and an
 on-screen keypad, and the entry lands in the phone's diary under the meal the time of day
 suggests. The heavy lifting stays on the phone; the watch only shows lists and reports the pick.
