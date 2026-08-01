@@ -32,7 +32,14 @@
       "COND"
     ],
     "resources": {
-      "media": []
+      "media": [
+        {
+          "type": "font",
+          "name": "FONT_CLOCK_64",
+          "file": "clock.ttf",
+          "characterRegex": "[0-9:]"
+        }
+      ]
     }
   }
 }

@@ -39,15 +39,19 @@ static void prv_box(GContext *ctx, GRect frame, const char *label) {
                      GTextOverflowModeWordWrap, GTextAlignmentCenter, NULL);
 }
 
+static GFont s_clock_font;
+
+// dy nudges the text vertically: measured line heights include ascender and
+// descender space the glyphs may not use, so pure arithmetic centering can
+// sit a line visibly off middle.
 static void prv_content(GContext *ctx, GRect box, const char *text,
-                        const char *font_key, GColor color) {
-  GFont font = fonts_get_system_font(font_key);
+                        GFont font, GColor color, int dy) {
   GSize size = graphics_text_layout_get_content_size(
       text, font, GRect(0, 0, box.size.w, box.size.h),
       GTextOverflowModeTrailingEllipsis, GTextAlignmentCenter);
   graphics_context_set_text_color(ctx, color);
   graphics_draw_text(ctx, text, font,
-                     GRect(box.origin.x, box.origin.y + (box.size.h - size.h) / 2 - 4,
+                     GRect(box.origin.x, box.origin.y + (box.size.h - size.h) / 2 - 4 + dy,
                            box.size.w, size.h + 8),
                      GTextOverflowModeTrailingEllipsis, GTextAlignmentCenter, NULL);
 }
@@ -58,7 +62,9 @@ static void prv_draw(Layer *layer, GContext *ctx) {
 
   GRect weather = GRect(3, 12, w / 2 - 5, 34);
   GRect sleep = GRect(w / 2 + 2, 12, w / 2 - 5, 34);
-  GRect time_box = GRect(3, 58, w - 6, 60);
+  // Unlabeled, so it starts higher: the label band the other rows keep in
+  // the 12px gap would read as dead space here.
+  GRect time_box = GRect(3, 50, w - 6, 68);
   GRect date = GRect(3, 130, 124, 32);
   GRect kcal = GRect(131, 130, w - 134, 32);
   int cell = (w - 10) / 3;
@@ -68,21 +74,25 @@ static void prv_draw(Layer *layer, GContext *ctx) {
 
   prv_box(ctx, weather, "WEATHER");
   prv_box(ctx, sleep, "SLEEP");
-  prv_box(ctx, time_box, "TIME");
+  graphics_context_set_stroke_color(ctx, GColorWhite);
+  graphics_draw_rect(ctx, time_box);
   prv_box(ctx, date, "DATE");
   prv_box(ctx, kcal, "KCAL");
   prv_box(ctx, steps, "STEP");
   prv_box(ctx, bpm, "BPM");
   prv_box(ctx, batt, "BATT");
 
-  prv_content(ctx, weather, s_weather, FONT_KEY_GOTHIC_14_BOLD, GColorWhite);
-  prv_content(ctx, sleep, s_sleep, FONT_KEY_GOTHIC_14_BOLD, GColorWhite);
-  prv_content(ctx, time_box, s_time, FONT_KEY_LECO_42_NUMBERS, GColorWhite);
-  prv_content(ctx, date, s_date, FONT_KEY_GOTHIC_18_BOLD, GColorWhite);
-  prv_content(ctx, kcal, s_kcal, FONT_KEY_GOTHIC_18_BOLD, GColorWhite);
-  prv_content(ctx, steps, s_steps, FONT_KEY_GOTHIC_18_BOLD, GColorWhite);
-  prv_content(ctx, bpm, s_bpm, FONT_KEY_GOTHIC_18_BOLD, GColorWhite);
-  prv_content(ctx, batt, s_batt, FONT_KEY_GOTHIC_18_BOLD, GColorWhite);
+  GFont f18 = fonts_get_system_font(FONT_KEY_GOTHIC_18_BOLD);
+  GFont f24 = fonts_get_system_font(FONT_KEY_GOTHIC_24_BOLD);
+  prv_content(ctx, weather, s_weather, f18, GColorWhite, 0);
+  prv_content(ctx, sleep, s_sleep, f18, GColorWhite, 0);
+  prv_content(ctx, time_box, s_time, s_clock_font, GColorWhite, -7);
+  // The date is the widest line on the face; 18 is as big as its box allows.
+  prv_content(ctx, date, s_date, f18, GColorWhite, 0);
+  prv_content(ctx, kcal, s_kcal, f24, GColorWhite, 0);
+  prv_content(ctx, steps, s_steps, f24, GColorWhite, 0);
+  prv_content(ctx, bpm, s_bpm, f24, GColorWhite, 0);
+  prv_content(ctx, batt, s_batt, f24, GColorWhite, 0);
 }
 
 static void prv_update_health(void) {
@@ -201,6 +211,8 @@ static void prv_window_unload(Window *window) {
 }
 
 static void prv_init(void) {
+  s_clock_font = fonts_load_custom_font(
+      resource_get_handle(RESOURCE_ID_FONT_CLOCK_64));
   s_window = window_create();
   window_set_background_color(s_window, GColorBlack);
   window_set_window_handlers(s_window, (WindowHandlers) {
@@ -228,6 +240,7 @@ static void prv_init(void) {
 
 static void prv_deinit(void) {
   window_destroy(s_window);
+  fonts_unload_custom_font(s_clock_font);
 }
 
 int main(void) {
